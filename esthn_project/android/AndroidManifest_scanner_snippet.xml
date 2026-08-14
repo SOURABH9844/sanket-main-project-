@@ -1,0 +1,18 @@
+<!--
+  MANIFEST SNIPPET — SECTION 3 (Snake Scanner)
+  Merge into your app's existing AndroidManifest.xml alongside the entries
+  from AndroidManifest_snippet.xml.
+-->
+
+<!-- ===================== PERMISSIONS ===================== -->
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-feature android:name="android.hardware.camera.any" android:required="true" />
+
+<!-- ===================== ACTIVITY DECLARATION =====================
+     Place inside <application> ... </application>, alongside SOSActivity.
+-->
+<activity
+    android:name=".scanner.SnakeScannerActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:theme="@style/Theme.ESTHN.SOS" />

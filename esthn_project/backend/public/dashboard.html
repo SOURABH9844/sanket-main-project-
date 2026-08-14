@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ESTHN — ER Dispatch Console</title>
+
+<!-- Tailwind (utility classes only, no compiler available in this environment) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<!-- Socket.IO client — must match the version the backend (server.js) uses -->
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+<style>
+  :root{
+    --bg: #05070a;
+    --panel: #0d1117;
+    --panel-2: #12171f;
+    --line: #1e2733;
+    --text: #e6edf3;
+    --text-dim: #8b98a5;
+    --critical: #ff3b30;
+    --critical-dim: #4a1712;
+    --warn: #ffb020;
+    --warn-dim: #4a3712;
+    --ok: #2ee6a6;
+    --ok-dim: #0f3d2e;
+    --info: #3d9dff;
+  }
+  html,body{ background:var(--bg); color:var(--text); font-family:'Inter',system-ui,sans-serif; }
+  .mono{ font-family:'JetBrains Mono', monospace; }
+
+  /* ---- Signature element: live vitals trace across the header ---- */
+  #vitals-line{ width:100%; height:40px; display:block; }
+  #vitals-path{
+    fill:none; stroke:var(--ok); stroke-width:2; stroke-linecap:round; stroke-linejoin:round;
+    filter: drop-shadow(0 0 4px rgba(46,230,166,.5));
+  }
+  #vitals-path.flat{ stroke:var(--text-dim); filter:none; }
+  #vitals-path.critical{ stroke:var(--critical); filter: drop-shadow(0 0 6px rgba(255,59,48,.7)); }
+
+  .dot{ width:9px; height:9px; border-radius:999px; display:inline-block; }
+  .dot-live{ background:var(--ok); box-shadow:0 0 8px var(--ok); animation:pulse 1.6s infinite; }
+  .dot-down{ background:var(--critical); }
+  @keyframes pulse{ 0%,100%{ opacity:1 } 50%{ opacity:.35 } }
+
+  @keyframes flashbar{ 0%,100%{ background-color: var(--critical) } 50%{ background-color: #7a0d05 } }
+  .flash-banner{ animation: flashbar .85s ease-in-out infinite; }
+
+  .card{ background:var(--panel); border:1px solid var(--line); }
+  .card-critical{ border-color: var(--critical); box-shadow: 0 0 0 1px var(--critical), 0 0 20px -6px rgba(255,59,48,.5); }
+
+  ::-webkit-scrollbar{ width:10px; height:10px; }
+  ::-webkit-scrollbar-track{ background:var(--bg); }
+  ::-webkit-scrollbar-thumb{ background:var(--line); border-radius:6px; }
+
+  .badge{ font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:2px 8px; border-radius:4px; }
+  .btn{ font-weight:600; font-size:13px; padding:8px 12px; border-radius:6px; transition:filter .15s, transform .1s; }
+  .btn:active{ transform: scale(.97); }
+  .btn:disabled{ opacity:.4; cursor:not-allowed; }
+  input[type=text]{ background:var(--panel-2); border:1px solid var(--line); color:var(--text); }
+  input[type=text]:focus, button:focus-visible { outline: 2px solid var(--info); outline-offset:2px; }
+</style>
+</head>
+<body class="min-h-screen">
+
+  <!-- ============================================================
+       FLASH BANNER — appears only while there is an un-acknowledged
+       new alert. Click to jump to it and silence the flash.
+       ============================================================ -->
+  <div id="flash-banner" class="hidden flash-banner text-white text-center py-2 font-bold tracking-wide cursor-pointer text-sm">
+    ⚠ NEW SOS ALERT — CLICK TO VIEW
+  </div>
+
+  <!-- ============================================================
+       HEADER
+       ============================================================ -->
+  <header class="border-b border-[var(--line)] bg-[var(--panel)] sticky top-0 z-40">
+    <div class="max-w-7xl mx-auto px-5 pt-3">
+      <div class="flex items-center justify-between flex-wrap gap-3">
+        <div class="flex items-center gap-3">
+          <div>
+            <h1 class="text-lg font-extrabold tracking-tight leading-none">ESTHN <span class="text-[var(--text-dim)] font-medium">/ ER Dispatch Console</span></h1>
+            <div class="flex items-center gap-2 mt-1">
+              <span id="conn-dot" class="dot dot-down"></span>
+              <span id="conn-label" class="text-xs mono text-[var(--text-dim)]">disconnected</span>
+              <span class="text-[var(--text-dim)]">·</span>
+              <span class="text-xs mono text-[var(--text-dim)]">hospital: <span id="hospital-id-label">not set</span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="mute-btn" class="btn bg-[var(--panel-2)] border border-[var(--line)]" title="Toggle alert sound">🔊 Sound on</button>
+          <span class="mono text-xs px-2 py-1 rounded bg-[var(--panel-2)] border border-[var(--line)]">
+            unmatched queue: <span id="unmatched-count" class="text-[var(--warn)] font-bold">0</span>
+          </span>
+          <button id="settings-toggle" class="btn bg-[var(--panel-2)] border border-[var(--line)]">⚙ Connection</button>
+        </div>
+      </div>
+
+      <!-- vitals trace -->
+      <svg id="vitals-line" viewBox="0 0 1000 40" preserveAspectRatio="none">
+        <path id="vitals-path" class="flat" d="M0,20 L1000,20"></path>
+      </svg>
+    </div>
+  </header>
+
+  <!-- ============================================================
+       SETTINGS PANEL (collapsed by default)
+       ============================================================ -->
+  <div id="settings-panel" class="hidden border-b border-[var(--line)] bg-[var(--panel-2)]">
+    <div class="max-w-7xl mx-auto px-5 py-4 flex flex-wrap items-end gap-3 text-sm">
+      <div>
+        <label class="block text-xs text-[var(--text-dim)] mb-1">Backend URL</label>
+        <input id="input-backend-url" type="text" class="mono px-3 py-2 rounded w-72" placeholder="https://api.esthn.example.org" />
+      </div>
+      <div>
+        <label class="block text-xs text-[var(--text-dim)] mb-1">Hospital ID</label>
+        <input id="input-hospital-id" type="text" class="mono px-3 py-2 rounded w-56" placeholder="hosp_0001" />
+      </div>
+      <button id="connect-btn" class="btn bg-[var(--info)] text-white">Connect</button>
+      <p class="text-xs text-[var(--text-dim)] w-full mt-1">
+        This dashboard joins <span class="mono">hospital:&lt;id&gt;</span> and <span class="mono">dispatch:unmatched</span> rooms.
+        The backend currently accepts connections from anyone — restrict <span class="mono">CORS_ALLOWED_ORIGINS</span> and add real auth before using this with real patients.
+      </p>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       MAIN
+       ============================================================ -->
+  <main class="max-w-7xl mx-auto px-5 py-6">
+
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-sm font-bold uppercase tracking-wide text-[var(--text-dim)]">Active Alerts</h2>
+      <div class="flex gap-2 text-xs mono">
+        <span class="px-2 py-1 rounded" style="background:var(--critical-dim); color:var(--critical)">● critical</span>
+        <span class="px-2 py-1 rounded" style="background:var(--warn-dim); color:var(--warn)">● pending</span>
+        <span class="px-2 py-1 rounded" style="background:var(--ok-dim); color:var(--ok)">● resolved</span>
+      </div>
+    </div>
+
+    <div id="empty-state" class="text-center py-24 text-[var(--text-dim)]">
+      <div class="text-4xl mb-3">🩺</div>
+      <p class="mono text-sm">No active alerts. Waiting for signal…</p>
+    </div>
+
+    <div id="alert-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+  </main>
+
+  <script>
+  // ==========================================================
+  // STATE — kept in memory only. No browser storage is used;
+  // reloading the page clears local state (the backend/DB is
+  // still the source of truth for alert status).
+  // ==========================================================
+  const state = {
+    socket: null,
+    backendUrl: '',
+    hospitalId: '',
+    muted: false,
+    alerts: new Map(),      // alert_id -> alert object
+    unmatchedIds: new Set(),
+    hasUnseenAlert: false,
+  };
+
+  // Toxicity class -> display config. Mirrors TOXICITY_TO_ASV_TYPE in server.js.
+  const TOXICITY_META = {
+    NEUROTOXIC:  { label: 'Neurotoxic',  color: '#ff3b30' },
+    HEMOTOXIC:   { label: 'Hemotoxic',   color: '#ff3b30' },
+    CYTOTOXIC:   { label: 'Cytotoxic',   color: '#ff8a3d' },
+    MYOTOXIC:    { label: 'Myotoxic',    color: '#ff8a3d' },
+    UNKNOWN:     { label: 'Unknown',     color: '#ffb020' },
+    NON_VENOMOUS:{ label: 'Non-venomous',color: '#2ee6a6' },
+  };
+
+  // Assumed average ambulance speed for the client-side ETA estimate.
+  // This is NOT routing — it's a straight-line-distance guess. Replace
+  // with a real Directions API call for anything you'd actually trust.
+  const ASSUMED_AMBULANCE_KMH = 35;
+
+  // ==========================================================
+  // DOM refs
+  // ==========================================================
+  const el = {
+    connDot: document.getElementById('conn-dot'),
+    connLabel: document.getElementById('conn-label'),
+    hospitalLabel: document.getElementById('hospital-id-label'),
+    unmatchedCount: document.getElementById('unmatched-count'),
+    grid: document.getElementById('alert-grid'),
+    empty: document.getElementById('empty-state'),
+    flashBanner: document.getElementById('flash-banner'),
+    vitalsPath: document.getElementById('vitals-path'),
+    muteBtn: document.getElementById('mute-btn'),
+    settingsToggle: document.getElementById('settings-toggle'),
+    settingsPanel: document.getElementById('settings-panel'),
+    inputBackendUrl: document.getElementById('input-backend-url'),
+    inputHospitalId: document.getElementById('input-hospital-id'),
+    connectBtn: document.getElementById('connect-btn'),
+  };
+
+  // ==========================================================
+  // AUDIO ALERT — synthesized tone (no audio asset shipped with
+  // this file). Two-tone siren, repeats while unseen alert exists.
+  // ==========================================================
+  let audioCtx = null;
+  let sirenTimer = null;
+
+  function beepOnce(freq, duration, delay) {
+    if (state.muted) return;
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = freq;
+    gain.gain.value = 0.06;
+    osc.connect(gain).connect(audioCtx.destination);
+    const t0 = audioCtx.currentTime + delay;
+    osc.start(t0);
+    osc.stop(t0 + duration);
+  }
+
+  function startSiren() {
+    stopSiren();
+    beepOnce(880, 0.25, 0);
+    beepOnce(660, 0.25, 0.3);
+    sirenTimer = setInterval(() => {
+      beepOnce(880, 0.25, 0);
+      beepOnce(660, 0.25, 0.3);
+    }, 1400);
+  }
+  function stopSiren() {
+    if (sirenTimer) clearInterval(sirenTimer);
+    sirenTimer = null;
+  }
+
+  el.muteBtn.addEventListener('click', () => {
+    state.muted = !state.muted;
+    el.muteBtn.textContent = state.muted ? '🔇 Sound off' : '🔊 Sound on';
+    if (state.muted) stopSiren();
+    else if (state.hasUnseenAlert) startSiren();
+  });
+
+  // ==========================================================
+  // VITALS TRACE — flat when disconnected, gentle wave when
+  // idle-connected, sharp spike burst on a new alert.
+  // ==========================================================
+  let vitalsMode = 'flat'; // flat | idle | spike
+  function vitalsFrame(t) {
+    const w = 1000, midY = 20;
+    let d = `M0,${midY} `;
+    if (vitalsMode === 'flat') {
+      d += `L${w},${midY}`;
+    } else if (vitalsMode === 'idle') {
+      for (let x = 0; x <= w; x += 20) {
+        const y = midY + Math.sin((x + t / 6) / 40) * 3;
+        d += `L${x},${y.toFixed(1)} `;
+      }
+    } else {
+      // ECG-style spike pattern scrolling left
+      const period = 140;
+      for (let x = 0; x <= w; x += 4) {
+        const phase = ((x + t / 3) % period) / period;
+        let y = midY;
+        if (phase > 0.42 && phase < 0.46) y = midY + 14;
+        else if (phase > 0.46 && phase < 0.5) y = midY - 26;
+        else if (phase > 0.5 && phase < 0.54) y = midY + 8;
+        d += `L${x},${y.toFixed(1)} `;
+      }
+    }
+    el.vitalsPath.setAttribute('d', d);
+    requestAnimationFrame(vitalsFrame);
+  }
+  requestAnimationFrame(vitalsFrame);
+
+  function setVitalsMode(mode) {
+    vitalsMode = mode;
+    el.vitalsPath.classList.remove('flat', 'critical');
+    if (mode === 'flat') el.vitalsPath.classList.add('flat');
+    if (mode === 'spike') el.vitalsPath.classList.add('critical');
+  }
+
+  // ==========================================================
+  // CONNECTION
+  // ==========================================================
+  el.settingsToggle.addEventListener('click', () => {
+    el.settingsPanel.classList.toggle('hidden');
+  });
+
+  el.connectBtn.addEventListener('click', () => {
+    const url = el.inputBackendUrl.value.trim();
+    const hospitalId = el.inputHospitalId.value.trim();
+    if (!url || !hospitalId) {
+      alert('Enter both the backend URL and your hospital ID before connecting.');
+      return;
+    }
+    connect(url, hospitalId);
+  });
+
+  function connect(backendUrl, hospitalId) {
+    if (state.socket) {
+      state.socket.disconnect();
+    }
+    state.backendUrl = backendUrl.replace(/\/$/, '');
+    state.hospitalId = hospitalId;
+    el.hospitalLabel.textContent = hospitalId;
+
+    state.socket = io(state.backendUrl, { transports: ['websocket', 'polling'] });
+
+    state.socket.on('connect', () => {
+      el.connDot.classList.remove('dot-down');
+      el.connDot.classList.add('dot-live');
+      el.connLabel.textContent = 'live';
+      setVitalsMode('idle');
+      state.socket.emit('join_hospital_room', state.hospitalId);
+      state.socket.emit('join_unmatched_dispatch');
+    });
+
+    state.socket.on('disconnect', () => {
+      el.connDot.classList.remove('dot-live');
+      el.connDot.classList.add('dot-down');
+      el.connLabel.textContent = 'disconnected — retrying…';
+      setVitalsMode('flat');
+    });
+
+    state.socket.on('new_sos_alert', (payload) => {
+      const isUnmatched = !payload.matched_hospital;
+      if (isUnmatched) state.unmatchedIds.add(payload.alert_id);
+      upsertAlert({
+        ...payload,
+        status: payload.matched_hospital ? 'ASV_RESERVED' : 'PENDING',
+      });
+      state.socket.emit('join_alert_room', String(payload.alert_id));
+      triggerNewAlert();
+      renderUnmatchedCount();
+    });
+
+    state.socket.on('alert_status_update', (payload) => {
+      const existing = state.alerts.get(payload.alert_id);
+      if (!existing) return; // update for an alert this dashboard hasn't loaded — ignore
+      existing.status = payload.status;
+      if (payload.assigned_ambulance_id) existing.assigned_ambulance_id = payload.assigned_ambulance_id;
+      if (payload.status !== 'PENDING' && payload.status !== 'MATCHING') {
+        state.unmatchedIds.delete(payload.alert_id);
+      }
+      upsertAlert(existing);
+      renderUnmatchedCount();
+    });
+
+    state.socket.on('ambulance_location_update', (payload) => {
+      // Match against any alert this ambulance is currently assigned to.
+      for (const a of state.alerts.values()) {
+        if (String(a.assigned_ambulance_id) === String(payload.ambulance_id)) {
+          a.lastAmbulancePing = payload;
+          upsertAlert(a);
+        }
+      }
+    });
+  }
+
+  function triggerNewAlert() {
+    state.hasUnseenAlert = true;
+    el.flashBanner.classList.remove('hidden');
+    setVitalsMode('spike');
+    startSiren();
+  }
+
+  el.flashBanner.addEventListener('click', () => {
+    state.hasUnseenAlert = false;
+    el.flashBanner.classList.add('hidden');
+    setVitalsMode('idle');
+    stopSiren();
+    el.grid.scrollIntoView({ behavior: 'smooth' });
+  });
+
+  // ==========================================================
+  // RENDERING
+  // ==========================================================
+  function upsertAlert(alert) {
+    state.alerts.set(alert.alert_id, alert);
+    renderGrid();
+  }
+
+  function renderUnmatchedCount() {
+    el.unmatchedCount.textContent = state.unmatchedIds.size;
+  }
+
+  function statusBadge(status) {
+    const map = {
+      PENDING:              { text: 'Pending match', bg: 'var(--warn-dim)', fg: 'var(--warn)' },
+      MATCHING:             { text: 'Matching…',     bg: 'var(--warn-dim)', fg: 'var(--warn)' },
+      MATCHED:              { text: 'Matched',        bg: 'var(--warn-dim)', fg: 'var(--warn)' },
+      ASV_RESERVED:         { text: 'ASV reserved',   bg: 'var(--ok-dim)',   fg: 'var(--ok)' },
+      AMBULANCE_DISPATCHED: { text: 'Ambulance dispatched', bg: 'var(--ok-dim)', fg: 'var(--ok)' },
+      EN_ROUTE:             { text: 'En route',       bg: 'var(--ok-dim)',   fg: 'var(--ok)' },
+      ARRIVED:              { text: 'Arrived',        bg: 'var(--ok-dim)',   fg: 'var(--ok)' },
+      TREATED:              { text: 'Treated',        bg: 'var(--ok-dim)',   fg: 'var(--ok)' },
+      CANCELLED:            { text: 'Cancelled',      bg: '#2a2f36',         fg: 'var(--text-dim)' },
+      EXPIRED:              { text: 'Expired',        bg: '#2a2f36',         fg: 'var(--text-dim)' },
+    };
+    return map[status] || { text: status, bg: '#2a2f36', fg: 'var(--text-dim)' };
+  }
+
+  function estimateEtaMinutes(alert) {
+    // Prefer a live ambulance ping if we have one; otherwise fall back to
+    // the hospital -> patient straight-line distance from the match payload.
+    let distanceM = null;
+    if (alert.lastAmbulancePing) {
+      distanceM = haversine(alert.lastAmbulancePing.latitude, alert.lastAmbulancePing.longitude,
+                             alert.latitude, alert.longitude);
+    } else if (alert.matched_hospital && typeof alert.matched_hospital.distance_m === 'number') {
+      distanceM = alert.matched_hospital.distance_m;
+    }
+    if (distanceM == null) return null;
+    const km = distanceM / 1000;
+    const hours = km / ASSUMED_AMBULANCE_KMH;
+    return Math.max(1, Math.round(hours * 60));
+  }
+
+  function haversine(lat1, lon1, lat2, lon2) {
+    const R = 6371000, toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLon/2)**2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  }
+
+  function timeAgo(iso) {
+    const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return `${s}s ago`;
+    if (s < 3600) return `${Math.floor(s/60)}m ago`;
+    return `${Math.floor(s/3600)}h ago`;
+  }
+
+  function renderGrid() {
+    const alerts = Array.from(state.alerts.values())
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    el.empty.classList.toggle('hidden', alerts.length > 0);
+    el.grid.innerHTML = alerts.map(renderCard).join('');
+
+    // Wire up action buttons after re-render (event delegation would also
+    // work, but this dataset is small — a handful of concurrent alerts —
+    // so a full re-render per event is simpler and fine).
+    alerts.forEach(a => {
+      const confirmBtn = document.getElementById(`btn-confirm-${a.alert_id}`);
+      const dispatchBtn = document.getElementById(`btn-dispatch-${a.alert_id}`);
+      const rerouteBtn = document.getElementById(`btn-reroute-${a.alert_id}`);
+      if (confirmBtn) confirmBtn.addEventListener('click', () => confirmReservation(a.alert_id));
+      if (dispatchBtn) dispatchBtn.addEventListener('click', () => dispatchAmbulance(a.alert_id));
+      if (rerouteBtn) rerouteBtn.addEventListener('click', () => rerouteAlert(a.alert_id));
+    });
+  }
+
+  function renderCard(a) {
+    const tox = TOXICITY_META[a.toxicity_class] || TOXICITY_META.UNKNOWN;
+    const sb = statusBadge(a.status);
+    const isCritical = ['PENDING', 'MATCHING'].includes(a.status) && (a.toxicity_class !== 'NON_VENOMOUS');
+    const eta = estimateEtaMinutes(a);
+    const mapsUrl = `https://maps.google.com/?q=${a.latitude},${a.longitude}`;
+    const asvAvailable = a.matched_hospital ? (a.matched_hospital.asv_available ?? '—') : '—';
+
+    const canConfirm = a.status === 'MATCHED' || a.status === 'PENDING' || a.status === 'MATCHING';
+    const canDispatch = ['ASV_RESERVED', 'MATCHED'].includes(a.status);
+    const canReroute = !['TREATED', 'CANCELLED', 'EXPIRED', 'ARRIVED'].includes(a.status);
+
+    return `
+    <div class="card ${isCritical ? 'card-critical' : ''} rounded-lg p-4 flex flex-col gap-3">
+      <div class="flex items-start justify-between">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="badge" style="background:${tox.color}22; color:${tox.color}">${tox.label}</span>
+            <span class="badge" style="background:${sb.bg}; color:${sb.fg}">${sb.text}</span>
+          </div>
+          <h3 class="font-bold text-base mt-1.5">${escapeHtml(a.snake_species_guess || 'Species unknown')}</h3>
+          <p class="text-xs text-[var(--text-dim)] mono mt-0.5">alert #${a.alert_id} · ${timeAgo(a.created_at)} · AI conf. ${Math.round((a.ai_confidence || 0) * 100)}%</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 text-sm">
+        <div class="bg-[var(--panel-2)] rounded p-2">
+          <div class="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">Patient</div>
+          <div class="font-medium">${escapeHtml(a.patient_name || 'Unknown')}</div>
+          <div class="mono text-xs text-[var(--text-dim)]">${escapeHtml(a.patient_phone || '—')}</div>
+        </div>
+        <div class="bg-[var(--panel-2)] rounded p-2">
+          <div class="text-[10px] uppercase tracking-wide text-[var(--text-dim)]">ASV units (this hospital)</div>
+          <div class="font-medium">${asvAvailable}</div>
+          <div class="mono text-xs text-[var(--text-dim)]">${eta != null ? `Est. ETA ${eta} min` : 'ETA unavailable'}</div>
+        </div>
+      </div>
+
+      <a href="${mapsUrl}" target="_blank" rel="noopener"
+         class="text-xs mono text-[var(--info)] underline underline-offset-2">
+        📍 open live location in Maps
+      </a>
+
+      <div class="flex flex-wrap gap-2 mt-1">
+        <button id="btn-confirm-${a.alert_id}" ${canConfirm ? '' : 'disabled'}
+          class="btn text-white" style="background:var(--ok-dim); color:var(--ok); border:1px solid var(--ok)">
+          Confirm ASV Reservation
+        </button>
+        <button id="btn-dispatch-${a.alert_id}" ${canDispatch ? '' : 'disabled'}
+          class="btn" style="background:var(--info); color:#04101f">
+          Dispatch Ambulance
+        </button>
+        <button id="btn-reroute-${a.alert_id}" ${canReroute ? '' : 'disabled'}
+          class="btn bg-[var(--panel-2)] border border-[var(--line)]">
+          Reroute Patient
+        </button>
+      </div>
+    </div>`;
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // ==========================================================
+  // ACTIONS — call the real backend endpoints in server.js.
+  // ==========================================================
+  async function patchStatus(alertId, body) {
+    const res = await fetch(`${state.backendUrl}/api/v1/sos/${alertId}/status`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      alert(`Action failed: ${err.error || res.statusText}`);
+      return null;
+    }
+    return res.json();
+  }
+
+  async function confirmReservation(alertId) {
+    const updated = await patchStatus(alertId, { status: 'ASV_RESERVED' });
+    if (updated) {
+      const a = state.alerts.get(alertId);
+      if (a) { a.status = updated.status; upsertAlert(a); }
+    }
+  }
+
+  async function dispatchAmbulance(alertId) {
+    const ambulanceId = window.prompt('Ambulance ID to dispatch (e.g. AMB-014):');
+    if (!ambulanceId) return;
+    const updated = await patchStatus(alertId, { status: 'AMBULANCE_DISPATCHED', assigned_ambulance_id: ambulanceId });
+    if (updated) {
+      const a = state.alerts.get(alertId);
+      if (a) { a.status = updated.status; a.assigned_ambulance_id = updated.assigned_ambulance_id; upsertAlert(a); }
+    }
+  }
+
+  async function rerouteAlert(alertId) {
+    // server.js has no "reroute to another hospital" endpoint — only
+    // linear status transitions. This does the honest thing available
+    // today: cancels this hospital's claim so the alert falls back to
+    // PENDING and can be manually re-matched or re-broadcast. Build a
+    // real POST /api/v1/sos/:id/reroute endpoint on the backend if you
+    // need this to actually reassign hospitals automatically.
+    const ok = window.confirm('This hospital has no reroute endpoint yet — this will just cancel the alert here so it can be re-triaged manually. Continue?');
+    if (!ok) return;
+    const updated = await patchStatus(alertId, { status: 'CANCELLED' });
+    if (updated) {
+      const a = state.alerts.get(alertId);
+      if (a) { a.status = updated.status; upsertAlert(a); }
+    }
+  }
+
+  // ==========================================================
+  // BOOT — try to read backend URL / hospital ID from the query
+  // string so this can be bookmarked/deployed per hospital, e.g.
+  // dashboard.html?backend=https://api.esthn.example.org&hospital=hosp_0001
+  // ==========================================================
+  (function boot() {
+    const params = new URLSearchParams(window.location.search);
+    const backend = params.get('backend') || '';
+    const hospital = params.get('hospital') || '';
+    el.inputBackendUrl.value = backend;
+    el.inputHospitalId.value = hospital;
+    if (backend && hospital) {
+      connect(backend, hospital);
+    } else {
+      el.settingsPanel.classList.remove('hidden');
+    }
+  })();
+  </script>
+</body>
+</html>

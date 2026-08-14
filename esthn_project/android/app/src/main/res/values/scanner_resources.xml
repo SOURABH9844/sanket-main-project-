@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  scanner_resources.xml
+  Merge these <string> entries into your app's res/values/strings.xml
+  (alongside the entries already defined in sos_resources.xml).
+-->
+<resources>
+    <string name="scanner_scanning">Point the camera at the snake — hold steady…</string>
+    <string name="scanner_result_venomous">%1$s — VENOMOUS (%2$d%% confidence)</string>
+    <string name="scanner_result_non_venomous">%1$s — likely non-venomous (%2$d%% confidence)</string>
+    <string name="scanner_camera_permission_denied">Camera permission is required to scan a snake. You can still send an SOS without a scan.</string>
+    <string name="scanner_camera_error">Camera unavailable. You can still send an SOS without a scan.</string>
+    <string name="scanner_first_aid_do_header">DO</string>
+    <string name="scanner_first_aid_dont_header">DO NOT</string>
+    <string name="scanner_rescan_button">Scan Again</string>
+    <string name="scanner_send_sos_button">SEND SOS NOW</string>
+    <string name="scanner_hospital_searching">Searching for nearest hospital with antivenom…</string>
+    <string name="scanner_hospital_found">%1$s — %2$.1f km away, %3$d antivenom vials in stock</string>
+    <string name="scanner_hospital_none_found">No hospital with matching antivenom stock found within range. Send SOS now — the dispatch team will search a wider radius.</string>
+    <string name="scanner_hospital_lookup_failed">Could not reach the hospital network. Send SOS now — SMS fallback will still reach dispatch.</string>
+    <string name="scanner_hospital_location_unavailable">Location unavailable — grant location permission to search for a nearby hospital.</string>
+</resources>
